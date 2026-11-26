@@ -11,7 +11,7 @@ A integração segue o fluxo de dispositivo e o endpoint privado de transcriçã
 ## Operação e segurança
 
 - Em Kubernetes, somente modo OIDC é permitido. A interface passa por um proxy autenticado Keycloak; o backend valida assinatura, emissor, audiência, grupo e e-mail verificado. As identidades são separadas por emissor e subject.
-- O endpoint externo de upload deve ser a **única** exceção de autenticação no proxy: `POST /api/external/recordings`. Ele exige uma chave no cabeçalho `X-Voxa-Key` e a valida no backend. As demais rotas continuam protegidas pelo proxy e pelo backend.
+- As únicas exceções à sessão OIDC no proxy são `POST /api/external/recordings` e `GET /api/external/recordings/{id}`. Ambas exigem chave Voxa válida no backend. Ele exige uma chave no cabeçalho `X-Voxa-Key` e a valida no backend. As demais rotas continuam protegidas pelo proxy e pelo backend.
 - Chaves são exibidas uma única vez, guardadas como SHA-256, com prazo opcional e revogação. Proteja o tráfego com HTTPS e não coloque chaves em URLs, logs ou histórico de shell.
 - Cada áudio pode ter expiração, desligada por padrão. A limpeza remove o arquivo e preserva o texto da transcrição e metadados; é feita no processo da aplicação, aproximadamente a cada minuto, após o processamento.
 - Uploads são limitados a 256 MiB e a duração máxima aceita é de 8 horas. O processamento é serial, persistido como fila em SQLite e retomado após reinício. Falhas permanecem visíveis para nova tentativa.
@@ -20,7 +20,7 @@ A integração segue o fluxo de dispositivo e o endpoint privado de transcriçã
 
 ## API externa
 
-Envie uma requisição `multipart/form-data` ao endpoint `POST /api/external/recordings`, com cabeçalho `X-Voxa-Key` e campo `file`. O campo opcional `delete_after_days` aceita de 1 a 3650. O retorno 202 contém o identificador; a gravação aparece na listagem da conta proprietária. A chave deve ser criada na interface autenticada.
+Envie uma requisição `multipart/form-data` ao endpoint `POST /api/external/recordings`, com cabeçalho `X-Voxa-Key` e campo `file`. O campo opcional `delete_after_days` aceita de 1 a 3650. O retorno 202 contém o identificador; a gravação aparece na listagem da conta proprietária. A chave deve ser criada na interface autenticada. Para consultar somente a gravação criada por essa mesma chave, use `GET /api/external/recordings/{id}` com `X-Voxa-Key`; o resultado contém status, transcrição e erro. Gravações anteriores a essa função não são atribuídas retroativamente. Compartilhar uma chave permite a todos os seus portadores ler as gravações criadas com ela; prefira uma chave distinta por agente.
 
 ## Desenvolvimento e testes
 

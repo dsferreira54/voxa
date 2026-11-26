@@ -38,6 +38,8 @@ class Store:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
             if "audio_deleted" not in columns:
                 db.execute("ALTER TABLE recordings ADD COLUMN audio_deleted INTEGER NOT NULL DEFAULT 0")
+            if "api_key_id" not in columns:
+                db.execute("ALTER TABLE recordings ADD COLUMN api_key_id TEXT")
 
     def _connect(self):
         db = sqlite3.connect(self.path, uri=self._memory, timeout=30)
@@ -65,11 +67,15 @@ class Store:
             db.execute("INSERT INTO api_keys(id,owner,digest,expires) VALUES(?,?,?,?)", (ident,owner,digest,expires))
         return ident, raw
 
-    def authenticate(self, raw):
+    def authenticate_key(self, raw):
         digest = hashlib.sha256(raw.encode()).hexdigest()
         with self.connection() as db:
-            row = db.execute("SELECT owner FROM api_keys WHERE digest=? AND revoked=0 AND (expires IS NULL OR expires>?)", (digest,time.time())).fetchone()
-        return row["owner"] if row else None
+            row = db.execute("SELECT id,owner FROM api_keys WHERE digest=? AND revoked=0 AND (expires IS NULL OR expires>?)", (digest,time.time())).fetchone()
+            return dict(row) if row else None
+
+    def authenticate(self, raw):
+        key = self.authenticate_key(raw)
+        return key["owner"] if key else None
 
     def revoke(self, owner, ident):
         with self.connection() as db:
@@ -80,21 +86,26 @@ class Store:
             rows = db.execute("SELECT id,expires,revoked FROM api_keys WHERE owner=? ORDER BY rowid DESC",(owner,)).fetchall()
             return [dict(row) for row in rows]
 
-    def add_recording(self, owner, filename, source, expires=None):
+    def add_recording(self, owner, filename, source, expires=None, api_key_id=None):
         if source not in ("recording", "upload", "api"):
             raise ValueError("invalid source")
         if expires is not None and expires <= time.time():
             raise ValueError("expiry must be in the future")
         ident = str(uuid.uuid4())
         with self.connection() as db:
-            db.execute("INSERT INTO recordings(id,owner,filename,source,created,expires,status) VALUES(?,?,?,?,?,?,?)",
-                       (ident,owner,filename,source,int(time.time()),expires,"queued"))
+            db.execute("INSERT INTO recordings(id,owner,filename,source,created,expires,status,api_key_id) VALUES(?,?,?,?,?,?,?,?)",
+                       (ident,owner,filename,source,int(time.time()),expires,"queued",api_key_id))
         return ident
 
     def recordings(self, owner):
         with self.connection() as db:
             return [dict(row) for row in db.execute(
                 "SELECT id,filename,source,created,expires,status,transcript,error,audio_deleted FROM recordings WHERE owner=? ORDER BY created DESC", (owner,)).fetchall()]
+
+    def get_external_recording(self, owner, api_key_id, ident):
+        with self.connection() as db:
+            row = db.execute("SELECT id,status,transcript,error FROM recordings WHERE owner=? AND api_key_id=? AND id=?", (owner,api_key_id,ident)).fetchone()
+            return dict(row) if row else None
 
     def set_recording_result(self, owner, ident, status, transcript=None, error=None):
         if status not in ("queued","processing","done","failed"):

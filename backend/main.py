@@ -50,9 +50,9 @@ def create_app(data_dir=None, mode=None, key=None, issuer=None, audience="voxa",
 
     def api_identity(request):
         raw=request.headers.get("x-voxa-key","")
-        owner=store.authenticate(raw) if raw.startswith("vxa_") else None
-        if not owner:raise HTTPException(401,"Chave inválida ou expirada.")
-        return owner
+        credential=store.authenticate_key(raw) if raw.startswith("vxa_") else None
+        if not credential:raise HTTPException(401,"Chave inválida ou expirada.")
+        return credential
 
     def identity(request, allow_key=False):
         authorization=request.headers.get("authorization","")
@@ -139,11 +139,19 @@ def create_app(data_dir=None, mode=None, key=None, issuer=None, audience="voxa",
             except Exception:
                 store.set_recording_result(owner,ident,"failed",error="Falha na transcrição. Tente novamente.")
 
+    @app.get("/api/external/recordings/{ident}")
+    def external_recording(request:Request,ident:str):
+        credential=api_identity(request)
+        record=store.get_external_recording(credential["owner"],credential["id"],ident)
+        if not record:raise HTTPException(404,"Gravação não encontrada.")
+        return record
+
     @app.post("/api/external/recordings",status_code=202)
     @app.post("/api/recordings",status_code=202)
     async def upload(request:Request, file:UploadFile=File(...), source:str=Form("upload"), delete_after_days:int|None=Form(None)):
         external=request.url.path == "/api/external/recordings"
-        owner=api_identity(request) if external else identity(request)
+        credential=api_identity(request) if external else None
+        owner=credential["owner"] if external else identity(request)
         if external:source="api"
         if source not in ("recording","upload","api"):raise HTTPException(400,"Origem inválida.")
         if delete_after_days is not None and not 1 <= delete_after_days <= MAX_DAYS:
@@ -163,7 +171,7 @@ def create_app(data_dir=None, mode=None, key=None, issuer=None, audience="voxa",
                     out.write(block)
             if not total:raise HTTPException(400,"Arquivo vazio.")
             expires=int(time.time())+delete_after_days*86400 if delete_after_days else None
-            ident=store.add_recording(owner,name,source,expires)
+            ident=store.add_recording(owner,name,source,expires,credential["id"] if credential else None)
             path=audio_dir/ident
             os.replace(tmp,path)
             work_available.set()
